@@ -1,12 +1,14 @@
 package com.example.cdcdemo.controller;
 
 import com.example.cdcdemo.config.DemoProperties;
+import com.example.cdcdemo.service.ActivePipelineService;
 import com.example.cdcdemo.service.CassandraDemoService;
 import com.example.cdcdemo.service.CompareService;
 import com.example.cdcdemo.service.ConnectHealthService;
 import com.example.cdcdemo.service.KafkaMessageService;
 import com.example.cdcdemo.service.LoadGenUiService;
 import com.example.cdcdemo.service.PipelineVizService;
+import com.example.cdcdemo.service.PulsarService;
 import com.example.cdcdemo.service.SchemaEvolutionService;
 import com.example.cdcdemo.service.Table1ConsumerService;
 import com.example.cdcdemo.service.Table1ValidationService;
@@ -30,6 +32,8 @@ public class DemoController {
     private final CompareService compareService;
     private final PipelineVizService pipelineVizService;
     private final ConnectHealthService connectHealthService;
+    private final ActivePipelineService activePipelineService;
+    private final PulsarService pulsarService;
     private final DemoProperties props;
 
     @PostMapping("/create-table")
@@ -136,14 +140,16 @@ public class DemoController {
 
     // --- Live Cassandra vs. OpenSearch comparison ---
 
+    // pipeline=kafka|pulsar picks the OpenSearch index that pipeline sinks into.
     @GetMapping("/compare/{id}")
-    public Map<String, Object> compareOne(@PathVariable String id) throws Exception {
-        return compareService.compareOne(id);
+    public Map<String, Object> compareOne(@PathVariable String id,
+                                          @RequestParam(defaultValue = "kafka") String pipeline) throws Exception {
+        return compareService.compareOne(id, pipeline);
     }
 
     @GetMapping("/compare")
-    public Map<String, Object> compareAll() throws Exception {
-        return compareService.compareAll();
+    public Map<String, Object> compareAll(@RequestParam(defaultValue = "kafka") String pipeline) throws Exception {
+        return compareService.compareAll(pipeline);
     }
 
     // --- Pipeline visualizer: one dummy row, watched through Cassandra -> Kafka -> OpenSearch ---
@@ -173,5 +179,22 @@ public class DemoController {
     @GetMapping("/connectors/health")
     public List<Map<String, Object>> connectorsHealth() {
         return connectHealthService.health();
+    }
+
+    // --- which pipeline the DSE agent is feeding, and the Pulsar pipeline ---
+
+    @GetMapping("/pipeline/active")
+    public Map<String, Object> activePipeline() {
+        return activePipelineService.active();
+    }
+
+    @GetMapping("/pulsar/pipeline")
+    public Map<String, Object> pulsarPipeline() {
+        return pulsarService.pipeline();
+    }
+
+    @GetMapping("/pulsar/pipeline-viz/status/{id}")
+    public Map<String, Object> pulsarPipelineVizStatus(@PathVariable String id) throws Exception {
+        return pipelineVizService.pulsarStatus(id);
     }
 }

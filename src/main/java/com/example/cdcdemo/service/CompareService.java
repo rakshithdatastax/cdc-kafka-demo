@@ -20,21 +20,37 @@ public class CompareService {
     private final DemoProperties props;
     private final OpenSearchService openSearchService;
 
-    public Map<String, Object> compareOne(String id) throws Exception {
+    // Each pipeline sinks ks1.loadgen into its own index, so a compare has to name the pipeline:
+    // checking the Kafka index while the agent feeds Pulsar reports every new row as missing.
+    private String indexFor(String pipeline) {
+        return "pulsar".equalsIgnoreCase(pipeline)
+                ? props.getPulsar().getOpenSearchIndex()
+                : props.getOpenSearch().getIndex();
+    }
+
+    private static String normalize(String pipeline) {
+        return "pulsar".equalsIgnoreCase(pipeline) ? "pulsar" : "kafka";
+    }
+
+    public Map<String, Object> compareOne(String id, String pipeline) throws Exception {
+        String index = indexFor(pipeline);
         Map<String, Object> cassandraRow = fetchDbRow(id);
-        Map<String, Object> openSearchDoc = openSearchService.getDocument(id);
+        Map<String, Object> openSearchDoc = openSearchService.getDocument(index, id);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
+        result.put("pipeline", normalize(pipeline));
+        result.put("index", index);
         result.put("cassandra", cassandraRow);
         result.put("openSearch", openSearchDoc);
         result.put("identical", cassandraRow != null && openSearchDoc != null && rowsEqual(cassandraRow, openSearchDoc));
         return result;
     }
 
-    public Map<String, Object> compareAll() throws Exception {
+    public Map<String, Object> compareAll(String pipeline) throws Exception {
+        String index = indexFor(pipeline);
         Map<String, Map<String, Object>> dbRows = fetchAllDbRows();
-        Map<String, Map<String, Object>> osRows = openSearchService.getAllDocuments();
+        Map<String, Map<String, Object>> osRows = openSearchService.getAllDocuments(index);
 
         List<String> missingInOpenSearch = new ArrayList<>();
         List<Map<String, Object>> mismatched = new ArrayList<>();
@@ -59,6 +75,8 @@ public class CompareService {
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("pipeline", normalize(pipeline));
+        result.put("index", index);
         result.put("cassandraRowCount", dbRows.size());
         result.put("openSearchDocCount", osRows.size());
         result.put("missingInOpenSearch", missingInOpenSearch);

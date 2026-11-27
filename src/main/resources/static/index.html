@@ -73,6 +73,44 @@
     flex-shrink: 0;
   }
   .pipeline-arrow { color: var(--muted-dim); padding: 0 4px; flex-shrink: 0; }
+  /* the agent feeds one lane at a time; the idle lane is dimmed */
+  .lanes { display: flex; flex-direction: column; gap: 4px; }
+  .lane { display: flex; align-items: center; }
+  .lane.idle .stage-chip { color: var(--muted-dim); }
+  .lane.idle .stage-chip .dot { background: var(--muted-dim); box-shadow: 0 0 0 3px var(--panel-raised); }
+  .lane.switching .stage-chip .dot { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); }
+  .live-indicator { margin-left: auto; padding-left: 18px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; white-space: nowrap; }
+  .live-rates { font-family: var(--font-mono); font-size: 11px; color: var(--muted-dim); }
+
+  .notice {
+    background: var(--warn-bg);
+    border: 1px solid #5c4a12;
+    color: var(--warn);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    margin-bottom: 14px;
+  }
+  .notice code { color: var(--text); }
+
+  /* Pulsar flow stage cards */
+  .flow-stages { display: flex; align-items: stretch; gap: 0; margin-top: 6px; overflow-x: auto; }
+  .flow-stage {
+    flex: 1;
+    min-width: 150px;
+    background: var(--panel-raised);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .flow-stage.ok { border-color: var(--good-border); }
+  .flow-stage.bad { border-color: var(--bad-border); }
+  .flow-stage .viz-stage-title { margin-bottom: 6px; flex-wrap: wrap; gap: 6px; }
+  .flow-name { font-family: var(--font-mono); font-size: 11.5px; color: var(--accent-ink); word-break: break-all; margin-bottom: 8px; }
+  .flow-metric { font-family: var(--font-mono); font-size: 12px; display: flex; justify-content: space-between; gap: 8px; padding: 1px 0; }
+  .flow-metric .k { color: var(--muted); }
+  .flow-sub { font-family: var(--font-mono); font-size: 11.5px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-soft); }
+  .flow-sub .k { color: var(--muted); word-break: break-all; }
 
   /* tabs */
   .tabbar {
@@ -152,7 +190,16 @@
     font-family: var(--font-mono);
   }
   input[type=text] { width: 170px; }
-  input:focus { outline: none; border-color: var(--accent); }
+  select {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 10px;
+    font-size: 13px;
+    font-family: var(--font-mono);
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
 
   .row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
   .row .label { color: var(--muted); font-size: 13px; min-width: 52px; }
@@ -332,7 +379,7 @@
 
   <header>
     <h1>CDC Kafka Demo</h1>
-    <p class="subtitle">Live console for the Cassandra &rarr; Kafka (CDC) &rarr; OpenSearch pipeline</p>
+    <p class="subtitle">Live console for the Cassandra &rarr; Kafka or Pulsar (CDC) &rarr; OpenSearch pipeline</p>
   </header>
 
   <div class="pipeline">
@@ -340,15 +387,31 @@
     <span class="pipeline-arrow">&rarr;</span>
     <div class="stage-chip"><span class="dot"></span> CDC Change Agent</div>
     <span class="pipeline-arrow">&rarr;</span>
-    <div class="stage-chip"><span class="dot"></span> Kafka Connect</div>
+    <div class="lanes">
+      <div class="lane" id="laneKafka">
+        <div class="stage-chip"><span class="dot"></span> Kafka</div>
+        <span class="pipeline-arrow">&rarr;</span>
+        <div class="stage-chip"><span class="dot"></span> Kafka Connect</div>
+      </div>
+      <div class="lane idle" id="lanePulsar">
+        <div class="stage-chip"><span class="dot"></span> Pulsar</div>
+        <span class="pipeline-arrow">&rarr;</span>
+        <div class="stage-chip"><span class="dot"></span> Pulsar Functions</div>
+      </div>
+    </div>
     <span class="pipeline-arrow">&rarr;</span>
     <div class="stage-chip"><span class="dot"></span> OpenSearch</div>
+    <div class="live-indicator">
+      <span id="liveBadge" class="badge neutral">MEASURING</span>
+      <span id="liveRates" class="live-rates">events/s: sampling&hellip;</span>
+    </div>
   </div>
 
   <div class="tabbar">
     <button class="tab-btn active" data-tab="tab-compare" onclick="showTab('tab-compare')">Live Compare</button>
     <button class="tab-btn" data-tab="tab-viz" onclick="showTab('tab-viz')">Pipeline Visualizer</button>
     <button class="tab-btn" data-tab="tab-health" onclick="showTab('tab-health')">Connector Health</button>
+    <button class="tab-btn" data-tab="tab-pulsar" onclick="showTab('tab-pulsar')">Pulsar Flow</button>
     <button class="tab-btn" data-tab="tab-generate" onclick="showTab('tab-generate')">Generate Data</button>
     <button class="tab-btn" data-tab="tab-schema" onclick="showTab('tab-schema')">Schema Evolution</button>
   </div>
@@ -360,8 +423,12 @@
         <h2>Real-time compare</h2>
         <label class="toggle"><input type="checkbox" id="autoCompare" onchange="toggleAuto('autoCompare', compareAll, 10000)" checked> auto-refresh (all)</label>
       </div>
-      <p class="hint">Cassandra <code>ks1.loadgen</code> vs. the OpenSearch index it's sinked to, compared directly &mdash; no intermediate cache.</p>
+      <p class="hint">Cassandra <code>ks1.loadgen</code> vs. the OpenSearch index it's sinked to, compared directly &mdash; no intermediate cache. Each pipeline has its own index; the picker follows whichever one the agent is feeding until you choose.</p>
       <div class="row">
+        <select id="comparePipeline" onchange="comparePipelinePicked = true; compareAll()" title="which pipeline's OpenSearch index to compare against">
+          <option value="kafka">Kafka &rarr; ks1-loadgen</option>
+          <option value="pulsar">Pulsar &rarr; ks1-loadgen-pulsar</option>
+        </select>
         <input type="text" id="compareId" placeholder="row id, e.g. pk-102">
         <button onclick="compareOne()">Compare row</button>
         <button class="primary" onclick="compareAll()">Compare all rows</button>
@@ -423,6 +490,62 @@
       <p class="hint">Live from the Connect REST API &mdash; the same <code>/connectors/&lt;name&gt;/status</code> calls, just not a terminal.</p>
       <div class="row"><button onclick="refreshConnectorHealth()">Refresh now</button></div>
       <div id="connectorHealthView"><span class="empty-note">Loading&hellip;</span></div>
+    </div>
+  </div>
+
+  <!-- ============ TAB: Pulsar Flow ============ -->
+  <div class="tab-panel" id="tab-pulsar">
+    <div id="pulsarDisabled" class="panel wide" style="display:none">
+      <div class="panel-head"><h2>Pulsar pipeline</h2></div>
+      <p class="hint">The Pulsar benchmark pipeline only runs on the public dataplane. Start the app with <code>CLUSTER=public ./run.sh</code> to see it.</p>
+    </div>
+
+    <div id="pulsarEnabled">
+      <div id="pulsarNotLive" class="notice" style="display:none"></div>
+      <div id="pulsarWarnings" class="notice" style="display:none"></div>
+
+      <div class="panel wide" style="margin-bottom:16px">
+        <div class="panel-head">
+          <h2>Pulsar CDC flow</h2>
+          <label class="toggle"><input type="checkbox" id="autoPulsar" onchange="toggleAuto('autoPulsar', refreshPulsarFlow, 5000)" checked> auto-refresh (5s)</label>
+        </div>
+        <p class="hint">Live from the broker admin API and the functions worker: the agent publishes to <code>events-ks1.loadgen</code>, the Cassandra source (PR 280 build) writes <code>data-ks1.loadgen</code>, and the OpenSearch sink indexes it into <code>ks1-loadgen-pulsar</code>.</p>
+        <div class="flow-stages" id="pulsarFlowStages"><span class="empty-note">Loading&hellip;</span></div>
+        <details class="raw-toggle"><summary style="cursor:pointer;color:var(--muted);font-size:11.5px;">raw response</summary><pre id="pulsarFlowRaw">&mdash;</pre></details>
+      </div>
+
+      <div class="panel wide">
+        <div class="panel-head"><h2>Watch one row propagate through Pulsar</h2></div>
+        <p class="hint">Writes a row to <code>ks1.loadgen</code> and polls the Pulsar side until its document lands in <code>ks1-loadgen-pulsar</code>. The app reads Pulsar over REST, so the topic stage shows the topic counter moving rather than the row itself.</p>
+        <div class="row">
+          <span class="label">Value</span>
+          <input type="number" id="pvizValue" placeholder="random">
+          <button class="primary" onclick="insertPulsarViz()">Insert dummy row</button>
+          <span id="pvizIdLabel" class="muted"></span>
+        </div>
+        <div class="row" id="pvizEditRow" style="display:none">
+          <span class="label">New value</span>
+          <input type="number" id="pvizUpdateValue" placeholder="random">
+          <button onclick="updatePulsarViz()">Update row</button>
+          <button class="danger" onclick="deletePulsarViz()">Delete row</button>
+        </div>
+        <div class="viz-stages">
+          <div class="viz-stage" id="pvizStageCassandra">
+            <div class="viz-stage-title">Cassandra</div>
+            <div class="viz-fields"><span class="empty-note">Insert a row to begin.</span></div>
+          </div>
+          <div class="viz-arrow">&rarr;</div>
+          <div class="viz-stage" id="pvizStageTopic">
+            <div class="viz-stage-title">Pulsar (data topic)</div>
+            <div class="viz-fields"><span class="empty-note">&mdash;</span></div>
+          </div>
+          <div class="viz-arrow">&rarr;</div>
+          <div class="viz-stage" id="pvizStageOpenSearch">
+            <div class="viz-stage-title">OpenSearch (pulsar index)</div>
+            <div class="viz-fields"><span class="empty-note">&mdash;</span></div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -615,16 +738,23 @@ async function refreshSchema() {
   });
 }
 
+// Set once the user picks a pipeline; until then refreshActive keeps the picker on the live one.
+let comparePipelinePicked = false;
+
+function comparePipeline() {
+  return document.getElementById('comparePipeline').value;
+}
+
 async function compareOne() {
   const id = document.getElementById('compareId').value.trim();
   if (!id) return;
-  const result = await getJson(`/demo/compare/${encodeURIComponent(id)}`);
+  const result = await getJson(`/demo/compare/${encodeURIComponent(id)}?pipeline=${comparePipeline()}`);
   document.getElementById('compareResult').textContent = JSON.stringify(result, null, 2);
   renderCompareOne(result);
 }
 
 async function compareAll() {
-  const result = await getJson('/demo/compare');
+  const result = await getJson(`/demo/compare?pipeline=${comparePipeline()}`);
   document.getElementById('compareResult').textContent = JSON.stringify(result, null, 2);
   renderCompareAll(result);
 }
@@ -649,7 +779,7 @@ function renderCompareOne(result) {
   if (!result.cassandra) {
     detail = '<div class="empty-note">Row not found in Cassandra.</div>';
   } else if (!result.openSearch) {
-    detail = '<div class="empty-note">Row exists in Cassandra but not yet in OpenSearch.</div>';
+    detail = `<div class="empty-note">Row exists in Cassandra but not yet in <code>${result.index}</code>.</div>`;
   } else if (!result.identical) {
     detail = `<pre style="margin-top:10px">${JSON.stringify({ cassandra: result.cassandra, openSearch: result.openSearch }, null, 2)}</pre>`;
   }
@@ -677,7 +807,7 @@ function renderCompareAll(result) {
   document.getElementById('compareView').innerHTML = `
     <div class="stats">
       <div class="stat"><div class="n">${result.cassandraRowCount}</div><div class="l">Cassandra rows</div></div>
-      <div class="stat"><div class="n">${result.openSearchDocCount}</div><div class="l">OpenSearch docs</div></div>
+      <div class="stat"><div class="n">${result.openSearchDocCount}</div><div class="l">${result.index} docs</div></div>
     </div>
     <div>${badge}</div>
     ${renderDiffGroup('Missing in OpenSearch', result.missingInOpenSearch)}
@@ -883,10 +1013,286 @@ async function refreshConnectorHealth() {
   }).join('');
 }
 
+/* ---------------- Live pipeline indicator ---------------- */
+
+let livePipeline = 'MEASURING';
+
+function fmtRate(r) {
+  return r === null || r === undefined ? '&mdash;' : r.toFixed(r < 10 ? 1 : 0);
+}
+
+async function refreshActive() {
+  let a;
+  try { a = await getJson('/demo/pipeline/active'); } catch (e) { return; }
+  livePipeline = a.active;
+
+  const badgeClass = { KAFKA: 'ok', PULSAR: 'ok', SWITCHING: 'pending', IDLE: 'bad' }[a.active] || 'neutral';
+  const label = { KAFKA: 'LIVE: KAFKA', PULSAR: 'LIVE: PULSAR', SWITCHING: 'SWITCHING', IDLE: 'NO EVENTS', UNKNOWN: 'UNKNOWN' }[a.active] || a.active;
+  const badge = document.getElementById('liveBadge');
+  badge.className = `badge ${badgeClass}`;
+  badge.textContent = label;
+  badge.title = a.active === 'UNKNOWN'
+    ? `couldn't read ${!a.kafkaReachable ? 'Kafka' : 'Pulsar'} events; check the port-forwards`
+    : '';
+
+  const pulsarRate = a.pulsarEnabled ? fmtRate(a.pulsarEventsPerSec) : 'n/a';
+  document.getElementById('liveRates').innerHTML = `events/s: kafka ${fmtRate(a.kafkaEventsPerSec)} &middot; pulsar ${pulsarRate}`;
+
+  // During a rolling switch both lanes carry events; light both in amber.
+  const kafkaLane = document.getElementById('laneKafka');
+  const pulsarLane = document.getElementById('lanePulsar');
+  kafkaLane.className = 'lane' + (a.active === 'KAFKA' ? '' : a.active === 'SWITCHING' ? ' switching' : ' idle');
+  pulsarLane.className = 'lane' + (a.active === 'PULSAR' ? '' : a.active === 'SWITCHING' ? ' switching' : ' idle');
+
+  const picker = document.getElementById('comparePipeline');
+  picker.querySelector('option[value=pulsar]').disabled = !a.pulsarEnabled;
+  if (!comparePipelinePicked && (a.active === 'KAFKA' || a.active === 'PULSAR')) {
+    const live = a.active.toLowerCase();
+    if (picker.value !== live) {
+      picker.value = live;
+      compareAll();
+    }
+  }
+
+  renderPulsarNotLive();
+}
+
+function renderPulsarNotLive() {
+  const el = document.getElementById('pulsarNotLive');
+  if (livePipeline === 'PULSAR' || livePipeline === 'MEASURING') {
+    el.style.display = 'none';
+    return;
+  }
+  const what = {
+    KAFKA: 'The DSE agent is sending to <b>Kafka</b> right now, so nothing new flows through Pulsar.',
+    SWITCHING: 'The DSE agent is mid-switch: some nodes send to Kafka, some to Pulsar.',
+    IDLE: 'No CDC events are arriving on either platform.',
+    UNKNOWN: 'No events are arriving on Pulsar, and the Kafka side could not be read, so the agent is probably on Kafka.',
+  }[livePipeline] || '';
+  el.innerHTML = `${what} Switch with <code>./switch-platform.sh pulsar</code> (and back with <code>./switch-platform.sh kafka</code>).`;
+  el.style.display = '';
+}
+
+/* ---------------- Pulsar Flow ---------------- */
+
+function fnBadge(fn) {
+  if (!fn || !fn.reachable) return '<span class="badge neutral">UNREACHABLE</span>';
+  if (!fn.found) return '<span class="badge neutral">NOT CREATED</span>';
+  if (fn.numInstances > 0 && fn.numRunning === fn.numInstances) return '<span class="badge ok">RUNNING</span>';
+  return `<span class="badge bad">${fn.numRunning}/${fn.numInstances} RUNNING</span>`;
+}
+
+function topicCard(title, t) {
+  if (!t || !t.reachable) {
+    return `<div class="flow-stage bad"><div class="viz-stage-title">${title}</div>
+      <div class="task-trace">broker unreachable: ${(t && t.error) || ''}</div></div>`;
+  }
+  if (!t.found) {
+    return `<div class="flow-stage bad"><div class="viz-stage-title">${title}</div>
+      <div class="flow-name">${t.topic}</div><div class="empty-note">topic not found</div></div>`;
+  }
+  const subs = (t.subscriptions || []).map(s => `
+    <div class="flow-sub">
+      <div class="k">sub ${s.name} (${s.type})</div>
+      <div>${s.consumers} consumer${s.consumers === 1 ? '' : 's'}, backlog ${s.backlog}</div>
+    </div>`).join('');
+  return `<div class="flow-stage ${t.msgRateIn > 0 ? 'ok' : ''}">
+    <div class="viz-stage-title">${title}</div>
+    <div class="flow-name">${t.topic}</div>
+    <div class="flow-metric"><span class="k">in/s</span><span>${fmtRate(t.msgRateIn)}</span></div>
+    <div class="flow-metric"><span class="k">out/s</span><span>${fmtRate(t.msgRateOut)}</span></div>
+    <div class="flow-metric"><span class="k">msgs in</span><span>${t.msgInCounter}</span></div>
+    <div class="flow-metric"><span class="k">producers</span><span>${t.publishers}</span></div>
+    ${subs}
+  </div>`;
+}
+
+function fnCard(title, fn) {
+  const healthy = fn && fn.found && fn.numInstances > 0 && fn.numRunning === fn.numInstances;
+  const instances = ((fn && fn.instances) || []).map(i => `
+    <div class="flow-metric"><span class="k">instance ${i.id}</span><span>${i.processed} ${fn.type === 'source' ? 'written' : 'to sink'}</span></div>
+    <div class="flow-metric"><span class="k">restarts</span><span>${i.restarts}</span></div>
+    <div class="flow-metric"><span class="k">last record</span><span>${i.lastReceivedAt ? fmtTime(i.lastReceivedAt) : 'never'}</span></div>
+    ${i.error ? `<div class="task-trace">${i.error}</div>` : ''}`).join('');
+  return `<div class="flow-stage ${healthy ? 'ok' : 'bad'}">
+    <div class="viz-stage-title">${title} ${fnBadge(fn)}</div>
+    <div class="flow-name">${(fn && fn.name) || ''}</div>
+    ${instances || (fn && fn.error ? `<div class="task-trace">${fn.error}</div>` : '')}
+  </div>`;
+}
+
+function indexCard(os) {
+  const ok = os && os.error === undefined;
+  return `<div class="flow-stage ${ok && os.docCount > 0 ? 'ok' : ''}">
+    <div class="viz-stage-title">OpenSearch</div>
+    <div class="flow-name">${(os && os.index) || ''}</div>
+    ${ok ? `<div class="flow-metric"><span class="k">docs</span><span>${os.docCount}</span></div>`
+         : '<div class="empty-note">index not created yet (no records sunk)</div>'}
+  </div>`;
+}
+
+async function refreshPulsarFlow() {
+  const p = await getJson('/demo/pulsar/pipeline');
+  document.getElementById('pulsarFlowRaw').textContent = JSON.stringify(p, null, 2);
+  document.getElementById('pulsarDisabled').style.display = p.enabled ? 'none' : '';
+  document.getElementById('pulsarEnabled').style.display = p.enabled ? '' : 'none';
+  if (!p.enabled) return;
+
+  const warnings = p.warnings || [];
+  const warnEl = document.getElementById('pulsarWarnings');
+  warnEl.style.display = warnings.length ? '' : 'none';
+  warnEl.innerHTML = warnings.map(w => `<div>${w}</div>`).join('')
+    + (warnings.length ? '<div style="margin-top:4px">Restart the worker to clear it: <code>kubectl -n pulsar-cdc-bench delete pod cdc-bench-function-0</code></div>' : '');
+
+  const arrow = '<div class="viz-arrow">&rarr;</div>';
+  document.getElementById('pulsarFlowStages').innerHTML = [
+    topicCard('Events topic', p.eventsTopic),
+    fnCard('Cassandra source', p.source),
+    topicCard('Data topic', p.dataTopic),
+    fnCard('OpenSearch sink', p.sink),
+    indexCard(p.openSearch),
+  ].join(arrow);
+}
+
+/* ---------------- Pulsar row visualizer ---------------- */
+
+let pvizPollTimer = null;
+let pvizStartedAt = 0;
+let pvizCurrentId = null;
+let pvizTopicBase = null;
+
+function pvizElapsed(verb) {
+  return `<div class="viz-elapsed">${verb} after ${((Date.now() - pvizStartedAt) / 1000).toFixed(1)}s</div>`;
+}
+
+function pvizWaiting(elId, label) {
+  const el = document.getElementById(elId);
+  el.classList.remove('arrived', 'deleted');
+  el.querySelector('.viz-fields').innerHTML = `<span class="spinner"></span> <span class="muted">waiting for ${label}&hellip;</span>`;
+}
+
+function pvizTopic(dataTopic, done) {
+  const el = document.getElementById('pvizStageTopic');
+  if (!dataTopic || !dataTopic.found) {
+    el.querySelector('.viz-fields').innerHTML = '<span class="muted">data topic unavailable</span>';
+    return;
+  }
+  if (pvizTopicBase === null) pvizTopicBase = dataTopic.msgInCounter;
+  const moved = dataTopic.msgInCounter - pvizTopicBase;
+  el.classList.toggle('arrived', done);
+  el.querySelector('.viz-fields').innerHTML = `
+    <div><span class="muted">msgs in since write:</span> ${moved}</div>
+    <div><span class="muted">in/s:</span> ${fmtRate(dataTopic.msgRateIn)}</div>
+    ${done ? '<div class="viz-elapsed">passed through (its document reached the sink)</div>'
+           : '<div class="viz-elapsed"><span class="spinner"></span> in flight with the loadgen traffic</div>'}`;
+}
+
+function pvizStartCassandra(fields, verb, at) {
+  const el = document.getElementById('pvizStageCassandra');
+  el.classList.remove('deleted');
+  el.classList.add('arrived');
+  el.querySelector('.viz-fields').innerHTML = fieldsHtml(fields) + `<div class="viz-elapsed">${verb} at ${new Date(at).toLocaleTimeString()}</div>`;
+}
+
+function pvizStop() {
+  if (pvizPollTimer) { clearInterval(pvizPollTimer); pvizPollTimer = null; }
+}
+
+async function insertPulsarViz() {
+  pvizStop();
+  const valueInput = document.getElementById('pvizValue').value;
+  const inserted = await postJson('/demo/pipeline-viz/insert' + (valueInput ? `?value=${encodeURIComponent(valueInput)}` : ''));
+  pvizCurrentId = inserted.id;
+  pvizStartedAt = Date.now();
+  pvizTopicBase = null;
+  document.getElementById('pvizIdLabel').textContent = `id = ${inserted.id}`;
+  document.getElementById('pvizEditRow').style.display = '';
+  pvizStartCassandra({ c0: inserted.value }, 'inserted', inserted.insertedAt);
+  pvizWaiting('pvizStageTopic', 'the Pulsar source');
+  pvizWaiting('pvizStageOpenSearch', 'the Pulsar OpenSearch sink');
+  pvizPollArrived(inserted.id, null);
+}
+
+async function updatePulsarViz() {
+  if (!pvizCurrentId) return;
+  pvizStop();
+  const valueInput = document.getElementById('pvizUpdateValue').value;
+  const updated = await postJson(`/demo/pipeline-viz/update?id=${encodeURIComponent(pvizCurrentId)}` + (valueInput ? `&value=${encodeURIComponent(valueInput)}` : ''));
+  pvizStartedAt = Date.now();
+  pvizTopicBase = null;
+  pvizStartCassandra({ c0: updated.value }, 'updated', updated.updatedAt);
+  pvizWaiting('pvizStageTopic', 'the Pulsar source');
+  pvizWaiting('pvizStageOpenSearch', 'the sink to pick up the new value');
+  // The old value is already in OpenSearch, so wait for the new one specifically.
+  pvizPollArrived(pvizCurrentId, String(updated.value));
+}
+
+function pvizPollArrived(id, expectedValue) {
+  let attempts = 0;
+  pvizPollTimer = setInterval(async () => {
+    attempts++;
+    const s = await getJson(`/demo/pulsar/pipeline-viz/status/${encodeURIComponent(id)}`);
+    const arrived = s.openSearch && (!expectedValue || s.openSearch.c0 === expectedValue);
+    pvizTopic(s.dataTopic, !!arrived);
+    if (arrived) {
+      const el = document.getElementById('pvizStageOpenSearch');
+      el.classList.add('arrived');
+      el.querySelector('.viz-fields').innerHTML = fieldsHtml(s.openSearch) + pvizElapsed('arrived');
+    }
+    if (arrived || attempts > 60) {
+      pvizStop();
+      if (!arrived) {
+        document.getElementById('pvizStageOpenSearch').querySelector('.viz-fields').innerHTML =
+          `<span class="muted">not in ks1-loadgen-pulsar after 60s${livePipeline === 'PULSAR' ? '' : ' (the agent is not sending to Pulsar)'}</span>`;
+      }
+    }
+  }, 1000);
+}
+
+async function deletePulsarViz() {
+  if (!pvizCurrentId) return;
+  pvizStop();
+  const id = pvizCurrentId;
+  const deleted = await postJson(`/demo/pipeline-viz/delete?id=${encodeURIComponent(id)}`);
+  pvizStartedAt = Date.now();
+  pvizTopicBase = null;
+  const c = document.getElementById('pvizStageCassandra');
+  c.classList.remove('arrived');
+  c.classList.add('deleted');
+  c.querySelector('.viz-fields').innerHTML = `<span class="muted">row deleted</span><div class="viz-elapsed">at ${new Date(deleted.deletedAt).toLocaleTimeString()}</div>`;
+  pvizWaiting('pvizStageTopic', 'the Pulsar source');
+  pvizWaiting('pvizStageOpenSearch', 'the sink to drop it');
+
+  let attempts = 0;
+  pvizPollTimer = setInterval(async () => {
+    attempts++;
+    const s = await getJson(`/demo/pulsar/pipeline-viz/status/${encodeURIComponent(id)}`);
+    const gone = !s.openSearch;
+    pvizTopic(s.dataTopic, gone);
+    if (gone) {
+      const el = document.getElementById('pvizStageOpenSearch');
+      el.classList.remove('arrived');
+      el.classList.add('deleted');
+      el.querySelector('.viz-fields').innerHTML = '<span class="muted">document removed</span>' + pvizElapsed('confirmed gone');
+    }
+    if (gone || attempts > 60) {
+      pvizStop();
+      if (gone) {
+        pvizCurrentId = null;
+        document.getElementById('pvizEditRow').style.display = 'none';
+        document.getElementById('pvizIdLabel').textContent = '';
+      }
+    }
+  }, 1000);
+}
+
 refreshStatus();
 refreshSchema();
 toggleHealthAuto();
 toggleAuto('autoCompare', compareAll, 10000);
+refreshActive();
+setInterval(refreshActive, 5000);
+toggleAuto('autoPulsar', refreshPulsarFlow, 5000);
 </script>
 
 </body>

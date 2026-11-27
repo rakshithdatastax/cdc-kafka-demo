@@ -23,7 +23,11 @@ public class OpenSearchService {
     private final ObjectMapper mapper = new ObjectMapper();
 
     public Map<String, Object> getDocument(String id) throws Exception {
-        String url = props.getOpenSearch().getUrl() + "/" + props.getOpenSearch().getIndex() + "/_doc/" + id;
+        return getDocument(props.getOpenSearch().getIndex(), id);
+    }
+
+    public Map<String, Object> getDocument(String index, String id) throws Exception {
+        String url = props.getOpenSearch().getUrl() + "/" + index + "/_doc/" + id;
         HttpResponse<String> response = http.send(
                 HttpRequest.newBuilder(URI.create(url)).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
@@ -35,8 +39,11 @@ public class OpenSearchService {
     }
 
     public Map<String, Map<String, Object>> getAllDocuments() throws Exception {
-        String url = props.getOpenSearch().getUrl() + "/" + props.getOpenSearch().getIndex()
-                + "/_search?size=10000";
+        return getAllDocuments(props.getOpenSearch().getIndex());
+    }
+
+    public Map<String, Map<String, Object>> getAllDocuments(String index) throws Exception {
+        String url = props.getOpenSearch().getUrl() + "/" + index + "/_search?size=10000";
         HttpResponse<String> response = http.send(
                 HttpRequest.newBuilder(URI.create(url))
                         .header("Content-Type", "application/json")
@@ -57,12 +64,16 @@ public class OpenSearchService {
     }
 
     public Map<String, Object> indexStats() throws Exception {
-        String url = props.getOpenSearch().getUrl() + "/" + props.getOpenSearch().getIndex() + "/_count";
+        return indexStats(props.getOpenSearch().getIndex());
+    }
+
+    public Map<String, Object> indexStats(String index) throws Exception {
+        String url = props.getOpenSearch().getUrl() + "/" + index + "/_count";
         HttpResponse<String> response = http.send(
                 HttpRequest.newBuilder(URI.create(url)).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("index", props.getOpenSearch().getIndex());
+        result.put("index", index);
         if (response.statusCode() == 200) {
             result.put("docCount", mapper.readTree(response.body()).path("count").asInt());
         } else {

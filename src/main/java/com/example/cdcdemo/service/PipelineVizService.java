@@ -26,6 +26,7 @@ public class PipelineVizService {
     private final DemoProperties props;
     private final PipelineVizConsumerService kafkaView;
     private final OpenSearchService openSearchService;
+    private final PulsarService pulsarService;
     private final Random random = ThreadLocalRandom.current();
 
     public Map<String, Object> insertDummy(Integer value) {
@@ -71,6 +72,20 @@ public class PipelineVizService {
         result.put("kafka", kafkaView.getRow(id));
         result.put("kafkaTombstoned", kafkaView.wasTombstoned(id));
         result.put("openSearch", openSearchService.getDocument(id));
+        return result;
+    }
+
+    /**
+     * The same row on the Pulsar pipeline. There is no per-row view of the Pulsar data topic (the
+     * app reads Pulsar over REST only), so that stage reports the topic's message counter and the
+     * row counts as through once its document reaches the Pulsar OpenSearch index.
+     */
+    public Map<String, Object> pulsarStatus(String id) throws Exception {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("cassandra", fetchCassandraRow(id));
+        result.put("dataTopic", pulsarService.topicStats(props.getPulsar().getDataTopic()));
+        result.put("openSearch", pulsarService.getDocument(id));
         return result;
     }
 

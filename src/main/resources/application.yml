@@ -18,13 +18,31 @@ demo:
   loadgen:
     keyspace: ks1
     table: loadgen
+    # The agent's topicPrefix ("events-") + keyspace.table; used to tell which pipeline is live.
+    events-topic: events-ks1.loadgen
     data-topic: data-ks1.loadgen
   open-search:
     url: http://localhost:9200
     index: data-ks1.loadgen
+  pulsar:
+    enabled: false
+    admin-url: http://localhost:8181
+    broker-admin-urls:
+      cdc-bench-broker-0: http://localhost:8181
+      cdc-bench-broker-1: http://localhost:8182
+      cdc-bench-broker-2: http://localhost:8183
+    functions-url: http://localhost:6750
+    tenant: public
+    namespace: default
+    events-topic: events-ks1.loadgen
+    data-topic: data-ks1.loadgen
+    source: cassandra-source-ks1-loadgen
+    sink: opensearch-sink-ks1-loadgen
+    open-search-index: ks1-loadgen-pulsar
   kafka-connect:
     url: http://localhost:8083
     connectors:
+      - cassandra-source-ks1-eventthroughput
       - cassandra-source-ks1-loadgen
       - cassandra-source-ks1-table1
       - opensearch-sink-ks1-loadgen
