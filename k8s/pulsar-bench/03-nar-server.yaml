@@ -1,0 +1,68 @@
+# Serves connector packages to the functions worker over HTTP:
+#   - pulsar-cassandra-source-2.3.10.nar  the PR 280 Cassandra source (datastax/cdc:2.3.10-pulsar)
+#   - pulsar-io-elastic-search-4.0.14.nar the OpenSearch sink, from the Apache release
+#
+# Uploading a NAR with `--archive <file>` hangs the worker while it reads the package back from
+# BookKeeper, so 30-connectors.sh points --archive at this server instead. The URL is allowed by
+# additionalEnabledConnectorUrlPatterns in 10-pulsarcluster.yaml.
+#
+# The elastic-search sink bundled in pulsar-all:3.0.3 carries opensearch-rest-high-level-client
+# 1.2.4, which writes to OpenSearch 3.x but then fails to parse the response (NullPointerException
+# after a 200/201), so the sink restarts on the same record forever. The 4.0.14 sink bundles the
+# 2.19.4 client. The init container downloads it and checks the published SHA-512.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cdc-nar-server
+  namespace: pulsar-cdc-bench
+  labels: {app: cdc-nar-server}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: cdc-nar-server}}
+  template:
+    metadata: {labels: {app: cdc-nar-server}}
+    spec:
+      nodeSelector: {eks.amazonaws.com/nodegroup: default-worker-AL2023}
+      volumes:
+        - name: nars
+          emptyDir: {}
+      initContainers:
+        - name: fetch-elastic-search-sink
+          image: alpine:3.20
+          env:
+            - name: PULSAR_VERSION
+              value: "4.0.14"
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              apk add --no-cache curl >/dev/null
+              f=pulsar-io-elastic-search-${PULSAR_VERSION}.nar
+              base=https://archive.apache.org/dist/pulsar/pulsar-${PULSAR_VERSION}/connectors
+              curl -fsSL -o /nars/$f "$base/$f"
+              curl -fsSL -o /tmp/$f.sha512 "$base/$f.sha512"
+              cd /nars && echo "$(cut -d' ' -f1 /tmp/$f.sha512)  $f" | sha512sum -c -
+          volumeMounts:
+            - {name: nars, mountPath: /nars}
+      containers:
+        - name: http
+          image: 765730767431.dkr.ecr.us-east-2.amazonaws.com/datastax/cdc:2.3.10-pulsar
+          command:
+            - sh
+            - -c
+            - cp /pulsar/connectors/pulsar-cassandra-source-2.3.10.nar /nars/ && exec python3 -m http.server 8000 --directory /nars
+          ports: [{containerPort: 8000}]
+          resources: {requests: {cpu: 20m, memory: 64Mi}}
+          readinessProbe: {tcpSocket: {port: 8000}}
+          volumeMounts:
+            - {name: nars, mountPath: /nars}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cdc-nar-server
+  namespace: pulsar-cdc-bench
+spec:
+  selector: {app: cdc-nar-server}
+  ports: [{port: 8000, targetPort: 8000}]

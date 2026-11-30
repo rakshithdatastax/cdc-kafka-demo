@@ -1,0 +1,49 @@
+
+brokers:
+  spec:
+    resources:
+      requests:
+        cpu: 1500m
+        memory: 6Gi
+      limits:
+        memory: 6Gi
+    jvmOptions:
+      -Xms: 2g
+      -Xmx: 2g
+    template:
+      pod:
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: eks.amazonaws.com/nodegroup
+                      operator: In
+                      values: [default-worker-AL2023]
+
+controllers:
+  spec:
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        memory: 1Gi
+    jvmOptions:
+      -Xms: 512m
+      -Xmx: 512m
+connect:
+  spec:
+    template:
+      spec:
+        containers:
+          - name: kafka-connect
+            resources:
+              requests:
+                cpu: 1000m
+                memory: 2Gi
+              limits:
+                memory: 2Gi
+            env:
+              - name: KAFKA_HEAP_OPTS
+                value: "-Xms1g -Xmx1g"

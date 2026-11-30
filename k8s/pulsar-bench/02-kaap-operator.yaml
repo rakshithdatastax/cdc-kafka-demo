@@ -1,0 +1,150 @@
+
+kind: ServiceAccount
+metadata:
+  name: kaap
+  namespace: pulsar-cdc-bench
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaap
+  namespace: pulsar-cdc-bench
+data:
+  KAAP_RECONCILIATION_RESCHEDULE_SECONDS: "5"
+  QUARKUS_LOG_CATEGORY__COM_DATASTAX_OSS_KAAP__LEVEL: info
+  QUARKUS_OPERATOR_SDK_NAMESPACES: JOSDK_WATCH_CURRENT
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kaap
+  namespace: pulsar-cdc-bench
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, daemonsets, replicasets, statefulsets]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: [pods, configmaps, services, serviceaccounts, secrets, persistentvolumes, persistentvolumeclaims]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [get, create]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: ["*"]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: ["*"]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: ["*"]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: ["*"]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: ["*"]
+  - apiGroups: [kaap.oss.datastax.com]
+    resources:
+      - pulsarclusters
+      - pulsarclusters/status
+      - pulsarclusters/finalizers
+      - zookeepers
+      - zookeepers/status
+      - zookeepers/finalizers
+      - bookkeepers
+      - bookkeepers/status
+      - bookkeepers/finalizers
+      - brokers
+      - brokers/status
+      - brokers/finalizers
+      - proxies
+      - proxies/status
+      - proxies/finalizers
+      - autorecoveries
+      - autorecoveries/status
+      - autorecoveries/finalizers
+      - bastions
+      - bastions/status
+      - bastions/finalizers
+      - functionsworkers
+      - functionsworkers/status
+      - functionsworkers/finalizers
+    verbs: ["*"]
+  - apiGroups: [cert-manager.io]
+    resources: [issuers, certificates]
+    verbs: [create, get, update, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kaap
+  namespace: pulsar-cdc-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kaap
+subjects:
+  - kind: ServiceAccount
+    name: kaap
+    namespace: pulsar-cdc-bench
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kaap-pulsar-cdc-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kaap
+subjects:
+  - kind: ServiceAccount
+    name: kaap
+    namespace: pulsar-cdc-bench
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kaap
+  namespace: pulsar-cdc-bench
+  labels:
+    app.kubernetes.io/name: kaap
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kaap
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kaap
+    spec:
+      serviceAccountName: kaap
+      nodeSelector:
+        eks.amazonaws.com/nodegroup: default-worker-AL2023
+      containers:
+        - name: kaap
+          image: datastax/kaap:0.4.3
+          envFrom:
+            - configMapRef:
+                name: kaap
+          env:
+            - name: KUBERNETES_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          livenessProbe:
+            httpGet: {path: /q/health/live, port: 8080}
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            httpGet: {path: /q/health/ready, port: 8080}
+            periodSeconds: 30
+            timeoutSeconds: 10

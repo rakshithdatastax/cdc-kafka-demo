@@ -1,0 +1,139 @@
+apiVersion: kaap.oss.datastax.com/v1beta1
+kind: PulsarCluster
+metadata:
+  name: cdc-bench
+  namespace: pulsar-cdc-bench
+spec:
+  global:
+    name: cdc-bench
+    image: apachepulsar/pulsar:3.0.3
+    imagePullPolicy: IfNotPresent
+    restartOnConfigMapChange: true
+    auth:
+      enabled: false
+    tls:
+      enabled: false
+    antiAffinity:
+      host:
+        enabled: true
+        required: true
+      zone:
+        enabled: true
+        required: false
+
+  zookeeper:
+    replicas: 3
+    nodeSelectors:
+      eks.amazonaws.com/nodegroup: default-worker-AL2023
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        memory: 1Gi
+    dataVolume:
+      size: 20Gi
+      existingStorageClassName: kafka-controller-public-aws-ue2-data
+    config:
+      PULSAR_MEM: "-Xms512m -Xmx512m -Djute.maxbuffer=10485760 -Dzookeeper.forceSync=yes"
+
+  bookkeeper:
+    replicas: 3
+    nodeSelectors:
+      eks.amazonaws.com/nodegroup: default-worker-AL2023
+    resources:
+      requests:
+        cpu: 500m
+        memory: 3Gi
+      limits:
+        memory: 3Gi
+    volumes:
+      journal:
+        size: 100Gi
+        existingStorageClassName: kafka-broker-public-aws-ue2-data
+      ledgers:
+        size: 500Gi
+        existingStorageClassName: kafka-broker-public-aws-ue2-data
+    config:
+      BOOKIE_MEM: "-Xms1g -Xmx1g -XX:MaxDirectMemorySize=1g -XX:+ExitOnOutOfMemoryError"
+      # Keep the RocksDB/ledger caches inside the 1g of direct memory.
+      dbStorage_writeCacheMaxSizeMb: "256"
+      dbStorage_readAheadCacheMaxSizeMb: "256"
+      statsProviderClass: org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider
+      useHostNameAsBookieID: "true"
+
+  broker:
+    replicas: 3
+    nodeSelectors:
+      eks.amazonaws.com/nodegroup: default-worker-AL2023
+    resources:
+      requests:
+        cpu: 1000m
+        memory: 3Gi
+      limits:
+        memory: 3Gi
+    config:
+      PULSAR_MEM: "-Xms1g -Xmx1g -XX:MaxDirectMemorySize=1536m -XX:+ExitOnOutOfMemoryError"
+      # Mirror Kafka: RF 3, min.insync.replicas 2.
+      managedLedgerDefaultEnsembleSize: "3"
+      managedLedgerDefaultWriteQuorum: "3"
+      managedLedgerDefaultAckQuorum: "2"
+      # Topics are created explicitly by 20-topics.sh with the Kafka partition count.
+      allowAutoTopicCreation: "true"
+      allowAutoTopicCreationType: non-partitioned
+      brokerDeleteInactiveTopicsEnabled: "false"
+      exposeTopicLevelMetricsInPrometheus: "true"
+      exposeConsumerLevelMetricsInPrometheus: "true"
+      # Needed for publish-to-dispatch latency measurement.
+      brokerEntryMetadataInterceptors: org.apache.pulsar.common.intercept.AppendBrokerTimestampMetadataInterceptor
+
+  # Runs the Cassandra source (PR 280 NAR) and the OpenSearch sink.
+  # Thread runtime keeps all instances in one JVM, like the single Kafka Connect worker.
+  functionsWorker:
+    replicas: 1
+    # 4.0.14, ahead of the 3.0.3 brokers: the thread runtime shares the worker's Jackson with
+    # the sinks, and the 4.0.14 elastic-search sink (the first that parses OpenSearch 3.x
+    # responses, see 03-nar-server.yaml) needs Jackson 2.15+, while 3.0.3 ships 2.14.2.
+    # Both connector NARs are served by cdc-nar-server, so no custom image is needed.
+    image: apachepulsar/pulsar-all:4.0.14
+    nodeSelectors:
+      eks.amazonaws.com/nodegroup: default-worker-AL2023
+    runtime: process
+    resources:
+      requests:
+        cpu: 1000m
+        memory: 2Gi
+      limits:
+        memory: 2Gi
+    config:
+      PULSAR_MEM: "-Xms1g -Xmx1g -XX:MaxDirectMemorySize=512m -XX:+ExitOnOutOfMemoryError"
+      functionRuntimeFactoryClassName: org.apache.pulsar.functions.runtime.thread.ThreadRuntimeFactory
+      functionRuntimeFactoryConfigs:
+        threadGroupName: cdc-bench-functions
+      connectorsDirectory: ./connectors
+      # The PR 280 source NAR is served by cdc-nar-server (03-nar-server.yaml). Uploading it
+      # with --archive <file> hangs the worker while it reads the 93 MB package back from BK.
+      additionalEnabledConnectorUrlPatterns:
+        - "http://cdc-nar-server\\.pulsar-cdc-bench.*"
+
+  # Kafka has no proxy in front of its brokers; clients here connect to brokers directly too.
+  proxy:
+    replicas: 0
+
+  autorecovery:
+    replicas: 1
+    nodeSelectors:
+      eks.amazonaws.com/nodegroup: default-worker-AL2023
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 256Mi
+
+  bastion:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi

@@ -1,0 +1,13 @@
+operator:
+  enabled: true
+  image: datastax/kaap:0.4.3
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  nodeSelector:
+    eks.amazonaws.com/nodegroup: default-worker-AL2023
+# The chart can also deploy a PulsarCluster; we manage it separately in 10-pulsarcluster.yaml.
+cluster:
+  create: false
